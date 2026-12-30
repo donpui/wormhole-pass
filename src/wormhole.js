@@ -46,7 +46,10 @@ export class Client {
     }
     // Returns an RTCPeerConnection. Setting it allows files to skip the relay, if
     // the peer allows it too. The peer then learns this device's IP address.
-    this.createPeerConnection = options.createPeerConnection || null
+    const create = options.createPeerConnection
+    this.createDirectChannel = options.createDirectChannel || (create
+      ? (initiator, send, receive) => new DirectChannel(create, initiator, send, receive)
+      : null)
   }
 
   _url() {
@@ -163,10 +166,10 @@ export function jsonHexUnmarshal(hexStr) {
 
 // Client protocol matching Go clientProtocol
 export class ClientProtocol {
-  // createPeerConnection comes from the client, if direct connections are allowed.
-  constructor(rc, sideID, appID, createPeerConnection = null) {
+  // createDirectChannel comes from the client, if direct connections are allowed.
+  constructor(rc, sideID, appID, createDirectChannel = null) {
     this.rc = rc
-    this.createPeerConnection = createPeerConnection
+    this.createDirectChannel = createDirectChannel
     this.peerVersions = {}
     this.sideID = sideID
     this.appID = appID
@@ -271,7 +274,7 @@ export class ClientProtocol {
   async writeVersion() {
     const phase = 'version'
     const verInfo = {
-      app_versions: this.createPeerConnection ? { 'direct-v1': true } : {}
+      app_versions: this.createDirectChannel ? { 'direct-v1': true } : {}
     }
 
     const jsonOut = JSON.stringify(verInfo)
@@ -295,8 +298,7 @@ export class ClientProtocol {
   // collector must still be open, because the peer's addresses arrive through it.
   directOpener(collector, initiator) {
     if (!this.allowsDirect()) return null
-    return () => new DirectChannel(
-      this.createPeerConnection,
+    return () => this.createDirectChannel(
       initiator,
       sdp => this.writeAppData({ direct: { sdp } }),
       () => collector.waitFor('direct')
@@ -304,7 +306,7 @@ export class ClientProtocol {
   }
 
   allowsDirect() {
-    return Boolean(this.createPeerConnection) && this.peerVersions['direct-v1'] === true
+    return Boolean(this.createDirectChannel) && this.peerVersions['direct-v1'] === true
   }
 
   async writeAppData(v) {

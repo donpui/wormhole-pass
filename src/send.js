@@ -44,7 +44,7 @@ async function sendWith(client, options, transfer) {
 
     if (options.onCode) options.onCode(code)
 
-    protocol = new ClientProtocol(rc, sideID, appID, client.createPeerConnection)
+    protocol = new ClientProtocol(rc, sideID, appID, client.createDirectChannel)
     await protocol.handshake(code, client, 'sender', options.signal)
     await transfer(protocol, appID)
   }

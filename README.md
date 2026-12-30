@@ -58,8 +58,30 @@ Pages are served over HTTPS, so custom servers need `wss://` addresses. Browsers
 may block or ask about connecting from there to servers on this computer; use
 `bun run dev` for those.
 
-GitHub Pages can't send security headers. The build adds a Content Security
-Policy to the page instead, and the page refuses to run inside a frame.
+GitHub Pages ignores custom response headers. On that host the page uses a
+meta Content Security Policy, a no-referrer meta tag and a JavaScript frame
+guard. The build also writes `dist/_headers` for static hosts that support
+[Cloudflare Pages header rules](https://developers.cloudflare.com/pages/configuration/headers/).
+Deploy the entire `dist` directory on a compatible host or configure the same
+headers on a reverse proxy for every response, including the worker script.
+Check the deployed page and worker with `curl -I`. Look for CSP with
+`frame-ancestors 'none'`, COOP, CORP, Permissions-Policy, Referrer-Policy,
+X-Frame-Options and X-Content-Type-Options. `bun run preview` serves these
+headers locally. The development server allows Vite's live updates.
+
+### Browser isolation
+
+Each send or receive runs in a fresh dedicated worker. It owns the handshake,
+session keys, mailbox, relay and record encryption. The page terminates it
+after completion or error. Cancellation allows up to two seconds to notify
+the peer. WebRTC stays on the page and passes session descriptions and
+encrypted transit records over a MessagePort. When a file handle is available
+the worker writes directly to it. Otherwise the page downloads a completed Blob.
+
+The page still handles the code, selected files, text and downloads. A malicious
+script or extension with page access can read or change those. Worker isolation
+reduces key exposure but cannot protect a compromised endpoint or guarantee
+memory erasure.
 
 ## Current status
 
