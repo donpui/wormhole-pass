@@ -7,7 +7,11 @@ test('Node CLI preserves distinct text chunks when stdout is piped', async () =>
   const mailbox = startMailbox()
   const code = '1-gamma-delta'
   const text = Array.from('ABCDEFGHIJKL', letter => letter.repeat(65536)).join('')
-  const receiver = Bun.spawn(['node', 'src/cli.js', 'receive', code, '--relay', mailbox.url], {
+  // Hold references to every queued write until the CLI is done. A fast pipe
+  // would otherwise hide corruption from reusing a buffer before it drains.
+  const slowOutput = "process.stdout.cork(); process.once('beforeExit', () => process.stdout.uncork())"
+  const preload = 'data:text/javascript,' + encodeURIComponent(slowOutput)
+  const receiver = Bun.spawn(['node', '--import', preload, 'src/cli.js', 'receive', code, '--relay', mailbox.url], {
     stdout: 'pipe', stderr: 'inherit'
   })
   try {
