@@ -83,6 +83,27 @@ script or extension with page access can read or change those. Worker isolation
 reduces key exposure but cannot protect a compromised endpoint or guarantee
 memory erasure.
 
+### Proposed WebAssembly backend
+
+The browser currently runs JavaScript in the [transfer worker](web/transfer.worker.js).
+The [library hardening plan](https://github.com/donpui/web-spake2-js/blob/main/WORMHOLE-HARDENING.md)
+recommends trying a reviewed libsodium WebAssembly (WASM) build in that worker
+to reduce reliance on variable-time BigInt operations and give the library
+more control over clearing temporary buffers. WASM alone guarantees neither
+constant-time execution nor complete memory erasure.
+
+Start with an opt-in arithmetic backend. JavaScript in the worker would still
+receive the session key. Keeping all keys inside WASM would require a separate
+session API for key derivation and encryption. Neither change would prevent a
+malicious extension from reading the displayed code or a compromised page from
+accessing plaintext. The sharing recommendations below still apply.
+
+Before enabling WASM by default, verify Python interoperability, cancellation,
+worker cleanup, mobile performance and the deployed worker’s response headers.
+Pin and review the compiled asset. If compilation needs a CSP exception, scope
+`'wasm-unsafe-eval'` to the worker response and keep the page policy unchanged.
+When a caller explicitly requests WASM, stop the transfer if it cannot load.
+
 ### What should I send?
 
 Use trusted devices and browsers at both ends. Treat the code, link and QR
@@ -103,8 +124,12 @@ or expose the library’s optional `verifierOk` comparison.
 ## Current status
 
 - Mailbox allocation/claim/open/add/release/close works with v1 servers.
-- The deployed symmetric Magic Wormhole SPAKE2 profile is provided by
-  `web-spake2-js` and is pinned to the tested commit.
+- The transfer worker uses
+  [web-spake2-js v1.1.0](https://github.com/donpui/web-spake2-js/tree/v1.1.0)
+  for Magic Wormhole’s symmetric SPAKE2 exchange. Both `package.json` and
+  `bun.lock` pin [`2955438`](https://github.com/donpui/web-spake2-js/commit/2955438df77ca0a623563f1d75d7eafa3e8ac43b).
+  The previous untagged commit `61a8faf` reported the same version but lacked
+  `destroy()`. The worker now uses that API to dispose of abandoned exchanges.
 - Version and numeric application messages use compatible HKDF-SHA256 and
   NaCl Secretbox framing.
 - Text send and receive interoperate in both directions with Python
