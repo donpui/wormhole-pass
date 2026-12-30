@@ -67,7 +67,7 @@ async function transfer({ action, servers, language, direct, payload }) {
     }
   }
   await offer.save(async chunks => {
-    const blob = await saveChunks(decision.target, tracked(chunks))
+    const blob = await saveChunks(decision.target, tracked(chunks), signal)
     if (blob) {
       await request({ type: 'download', blob }, 'downloaded')
       signal.throwIfAborted()
