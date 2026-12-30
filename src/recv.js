@@ -1,4 +1,3 @@
-// Receive functionality - converted from Go recv.go
 import { bytesToHex, randSideID, sha256, utf8ToBytes } from './crypto.js'
 import { RendezvousClient } from './rendezvous.js'
 import { connectTransit, makeTransitMessage } from './transit.js'
@@ -11,15 +10,16 @@ import {
   errDecryptFailed
 } from './wormhole.js'
 
-// TransferType matching Go TransferType
 export const TransferType = {
   TransferFile: 1,
   TransferDirectory: 2,
   TransferText: 3
 }
 
-// IncomingMessage matching Go IncomingMessage
 export class IncomingMessage {
+  #cachedText
+  #textBytes
+
   constructor() {
     this.Name = ''
     this.Type = TransferType.TransferText
@@ -29,14 +29,13 @@ export class IncomingMessage {
     this.UncompressedBytes64 = BigInt(0)
     this.FileCount = 0
     
-    this.textReader = null
+    this.textOffset = 0
     this.transferInitialized = false
     this.acceptTransfer = null
     this.rejectTransfer = null
   }
 
-  // Read - reads the decrypted contents
-  // Returns bytes read or null for EOF (Node.js stream style)
+  // Returns the number of bytes copied, or zero at EOF.
   read(p) {
     switch (this.Type) {
       case TransferType.TransferText:
@@ -49,22 +48,15 @@ export class IncomingMessage {
   }
 
   readText(p) {
-    if (!this.textData) {
-      return 0 // EOF
+    if (!this.textData) return 0
+    if (this.#cachedText !== this.textData) {
+      this.#textBytes = utf8ToBytes(this.textData)
+      this.#cachedText = this.textData
     }
-    // For text, just copy to buffer
-    const textBytes = utf8ToBytes(this.textData)
-    const toCopy = Math.min(p.length, textBytes.length - this.textOffset)
-    if (toCopy > 0) {
-      p.set(textBytes.subarray(this.textOffset, this.textOffset + toCopy))
-      this.textOffset += toCopy
-    }
-    // Return bytes read (Node.js Read style)
-    // If at EOF and nothing read, return null or 0
-    if (this.textOffset >= textBytes.length && toCopy === 0) {
-      return null // EOF
-    }
-    return toCopy
+    const chunk = this.#textBytes.subarray(this.textOffset, this.textOffset + p.length)
+    p.set(chunk)
+    this.textOffset += chunk.length
+    return chunk.length
   }
 
   // Accepts a file offer and calls write(chunks) with an async iterable of
@@ -109,7 +101,7 @@ export async function receive(client, code, options = {}) {
 
     await clientProto.handshake(code, client, 'receiver', options.signal)
 
-    const collector = await clientProto.collect('offer', 'transit', 'direct')
+    const collector = clientProto.collect()
     const offer = await collector.waitFor('offer')
     if (!offer.file || !clientProto.allowsDirect()) collector.close()
 
@@ -133,8 +125,7 @@ export async function receive(client, code, options = {}) {
       fr.UncompressedBytes = textBytes
       fr.UncompressedBytes64 = BigInt(textBytes)
       fr.textData = text
-      fr.textOffset = 0
-      
+
       return fr
     }
 

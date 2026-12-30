@@ -166,12 +166,7 @@ async function run() {
       return
     }
 
-    const buffer = Buffer.alloc(64 * 1024)
-    while (true) {
-      const count = incoming.read(buffer)
-      if (!count) break
-      stdout.write(buffer.subarray(0, count))
-    }
+    stdout.write(incoming.textData)
     stdout.write('\n')
     return
   }

@@ -8,6 +8,11 @@ function runWorker(servers, action, payload, onEvent) {
     worker.onerror = event => reject(new Error(event.message))
     worker.onmessage = async ({ data }) => {
       try {
+        const fields = {
+          code: ['code'], offer: ['name', 'size'], route: ['route'], progress: ['done'],
+          download: ['blob'], done: ['text'], error: ['message', 'name']
+        }
+        assert.deepEqual(Object.keys(data).sort(), ['type', ...fields[data.type]].sort())
         if (data.type === 'error') throw new Error(data.message)
         if (data.type === 'done') return resolve(data.text)
         await onEvent(data, worker)
@@ -30,7 +35,6 @@ for (const action of ['file', 'text']) {
       const code = Promise.withResolvers()
       const sender = runWorker(servers, action, payload, event => {
         if (event.type === 'code') {
-          assert.deepEqual(Object.keys(event).sort(), ['code', 'type'])
           code.resolve(event.code)
         } else assert(['route', 'progress'].includes(event.type))
       })
@@ -53,3 +57,25 @@ for (const action of ['file', 'text']) {
     }
   })
 }
+
+test('cancelling an unanswered worker offer declines the file for the sender', async () => {
+  const mailbox = startMailbox()
+  const relay = startRelay()
+  const servers = { mailbox: mailbox.url, relay: relay.url }
+  try {
+    let receiver
+    const sender = runWorker(servers, 'file', new File(['abc'], 'test.txt'), event => {
+      assert.equal(event.type, 'code')
+      receiver = runWorker(servers, 'receive', event.code, (offer, worker) => {
+        assert.equal(offer.type, 'offer')
+        worker.postMessage({ type: 'cancel' })
+      })
+      return receiver
+    })
+    await assert.rejects(sender, /transfer rejected/)
+    await receiver
+  } finally {
+    mailbox.close()
+    relay.close()
+  }
+})

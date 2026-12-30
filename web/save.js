@@ -2,10 +2,12 @@
 // disk; elsewhere it is collected in Blobs and then downloaded.
 const BATCH = 1024 * 1024
 
-async function inBatches(chunks, write) {
+async function inBatches(chunks, signal, write) {
+  signal?.throwIfAborted()
   let batch = []
   let size = 0
   for await (const chunk of chunks) {
+    signal?.throwIfAborted()
     batch.push(chunk)
     size += chunk.length
     if (size >= BATCH) {
@@ -14,6 +16,7 @@ async function inBatches(chunks, write) {
       size = 0
     }
   }
+  signal?.throwIfAborted()
   if (size) await write(new Blob(batch))
 }
 
@@ -43,11 +46,15 @@ export async function chooseTarget(name) {
   }
 }
 
-export async function saveChunks(target, chunks) {
+export async function saveChunks(target, chunks, signal) {
+  signal?.throwIfAborted()
   if (target) {
     const writable = await target.createWritable()
     try {
-      await inBatches(chunks, blob => writable.write(blob))
+      await inBatches(chunks, signal, blob => writable.write(blob))
+      // Cancellation can arrive while the final write is pending. Once
+      // close starts the browser can commit the file.
+      signal?.throwIfAborted()
       await writable.close()
     } catch (error) {
       await writable.abort().catch(() => {})
@@ -57,7 +64,8 @@ export async function saveChunks(target, chunks) {
   }
 
   const parts = []
-  await inBatches(chunks, blob => { parts.push(blob) })
+  await inBatches(chunks, signal, blob => { parts.push(blob) })
+  signal?.throwIfAborted()
   return new Blob(parts, { type: 'application/octet-stream' })
 }
 

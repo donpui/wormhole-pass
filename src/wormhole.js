@@ -1,4 +1,3 @@
-// Main wormhole client library - converted from Go implementation
 import {
   NonceSize,
   SecretboxOverhead,
@@ -17,14 +16,12 @@ import {
 import { DirectChannel } from './direct.js'
 import { magicWormhole } from 'web-spake2-js/magic-wormhole'
 
-// Default constants matching Go implementation
 export const WormholeCLIAppID = 'lothar.com/wormhole/text-or-file-xfer'
 export const DefaultRendezvousURL = 'ws://relay.magic-wormhole.io:4000/v1'
 
 const SECRETBOX_KEY_SIZE = 32
 const MAX_PENDING_PHASES = 16
 
-// Client class matching Go Client structure
 export class Client {
   constructor(options = {}) {
     this.appID = options.appID || WormholeCLIAppID
@@ -74,7 +71,6 @@ export class Client {
   }
 }
 
-// Key derivation functions matching Go implementation
 export function derivePhaseKey(key, side, phase) {
   const purpose = concatBytes(
     utf8ToBytes('wormhole:phase:'),
@@ -95,7 +91,6 @@ export function deriveVerifier(key) {
   return hkdf(key, null, purpose, SECRETBOX_KEY_SIZE)
 }
 
-// Message encryption/decryption matching Go implementation
 export function openAndUnmarshal(mb, sharedKey) {
   const keySlice = derivePhaseKey(sharedKey, mb.side, mb.phase)
   const nonceAndSealedMsg = hexToBytes(mb.body)
@@ -164,7 +159,6 @@ export function jsonHexUnmarshal(hexStr) {
   return JSON.parse(bytesToUtf8(hexToBytes(hexStr)))
 }
 
-// Client protocol matching Go clientProtocol
 export class ClientProtocol {
   // createDirectChannel comes from the client, if direct connections are allowed.
   constructor(rc, sideID, appID, createDirectChannel = null) {
@@ -323,12 +317,11 @@ export class ClientProtocol {
     )
   }
 
-  async collect(...msgTypes) {
+  collect() {
     return new MessageCollector(
       this.sharedKey,
       () => this._nextProtocolMessage(String(this.nextIncomingPhase++)),
-      () => this.pendingProtocolMessages.clear(),
-      msgTypes
+      () => this.pendingProtocolMessages.clear()
     )
   }
 
@@ -355,201 +348,58 @@ export class ClientProtocol {
   }
 }
 
-// Message collector matching Go msgCollector
-const COLLECT_TYPE_FIELD = '__collectType'
+const MESSAGE_TYPES = ['offer', 'transit', 'answer', 'direct']
+
+// Messages arrive in phase order, but the caller can wait for any type first.
+// Keep at most one unread message and one outstanding request per type.
 class MessageCollector {
-  constructor(sharedKey, nextMessage, closeChannel, msgTypes) {
-    this.sharedKey = sharedKey
-    this.nextMessage = nextMessage
+  constructor(sharedKey, nextMessage, closeChannel) {
     this.closeChannel = closeChannel
-    this.collectOffer = msgTypes.includes('offer')
-    this.collectTransit = msgTypes.includes('transit')
-    this.collectAnswer = msgTypes.includes('answer')
-    this.pendingMsgs = new Map()
+    this.pending = new Map()
     this.waiters = new Map()
-    this.closed = false
-    this.error = null
-    
-    this._startCollecting()
+    this.collect(sharedKey, nextMessage).catch(error => this.close(error))
   }
 
-  async _startCollecting() {
-    const errorResult = (e) => {
-      this.closeWithErr(e)
-      for (const [, waiter] of this.waiters) {
-        waiter.reject(e)
+  async collect(sharedKey, nextMessage) {
+    while (!this.error) {
+      const frame = await nextMessage()
+      if (this.error) return
+      const msg = openAndUnmarshal(frame, sharedKey)
+      const type = MESSAGE_TYPES.find(key => msg[key])
+      if (!type) {
+        if (msg.error) throw new Error(`TransferError: ${msg.error}`)
+        continue
       }
-      this.waiters.clear()
-    }
-
-    // Process messages from channel
-    while (!this.closed) {
-      try {
-        const gotMsg = await this.nextMessage()
-        
-        if (gotMsg.type === 'close') {
-          this.close()
-          return
-        }
-        
-        if (gotMsg.type === 'error') {
-          errorResult(new Error(gotMsg.error))
-          return
-        }
-
-        // Phase must be numeric (not "pake" or "version")
-        if (!/^\d+$/.test(gotMsg.phase)) {
-          // Skip non-numeric phases (they're handled elsewhere)
-          continue
-        }
-
-        let msg
-        try {
-          msg = openAndUnmarshal(gotMsg, this.sharedKey)
-        } catch (err) {
-          errorResult(err)
-          return
-        }
-
-        let t
-        let resultMsg
-        
-        if (msg.offer) {
-          t = 'offer'
-          resultMsg = msg.offer
-        } else if (msg.transit) {
-          t = 'transit'
-          resultMsg = msg.transit
-        } else if (msg.answer) {
-          t = 'answer'
-          resultMsg = msg.answer
-        } else if (msg.direct) {
-          t = 'direct'
-          resultMsg = msg.direct
-        } else if (msg.error) {
-          errorResult(new Error(`TransferError: ${msg.error}`))
-          return
-        } else {
-          continue
-        }
-
-        // Check if there's a waiter for this message type
-        if (this.waiters.has(t)) {
-          const waiter = this.waiters.get(t)
-          this.waiters.delete(t)
-          waiter.resolve(resultMsg)
-        } else {
-          if (this.pendingMsgs.has(t)) {
-            errorResult(new Error(`got multiple messages of type ${t}`))
-            return
-          }
-          this.pendingMsgs.set(t, resultMsg)
-        }
-      } catch (err) {
-        errorResult(err)
+      const waiter = this.waiters.get(type)
+      if (waiter) {
+        this.waiters.delete(type)
+        waiter.resolve(msg[type])
+      } else {
+        if (this.pending.has(type)) throw new Error(`got multiple messages of type ${type}`)
+        this.pending.set(type, msg[type])
       }
     }
   }
 
-  close() {
-    if (this.closed) return
-    this.closed = true
+  async waitFor(type) {
+    if (this.error) throw this.error
+    if (!MESSAGE_TYPES.includes(type)) throw new Error(`unknown collect message type ${type}`)
+    if (this.pending.has(type)) {
+      const message = this.pending.get(type)
+      this.pending.delete(type)
+      return message
+    }
+    if (this.waiters.has(type)) throw new Error('there is already a pending collect request for this type')
+    return new Promise((resolve, reject) => this.waiters.set(type, { resolve, reject }))
+  }
+
+  close(error = new Error('message collector closed')) {
+    if (this.error) return
+    this.error = error
     this.closeChannel()
-  }
-
-  closeWithErr(err) {
-    if (this.closed) return
-    this.closed = true
-    this.error = err
-    this.closeChannel()
-  }
-
-  async waitFor(msgTemplateOrType) {
-    const { collectType, template, assignResult } = this._prepareCollectRequest(msgTemplateOrType)
-
-    if (this.closed) throw this.error || new Error('message collector closed')
-
-    if (this.pendingMsgs.has(collectType)) {
-      const payload = this.pendingMsgs.get(collectType)
-      this.pendingMsgs.delete(collectType)
-      if (assignResult) {
-        Object.assign(template, payload)
-        return template
-      }
-      return payload
-    }
-
-    if (this.waiters.has(collectType)) {
-      throw new Error('there is already a pending collect request for this type')
-    }
-
-    return new Promise((resolve, reject) => {
-      this.waiters.set(collectType, {
-        resolve: payload => {
-          if (assignResult) {
-            Object.assign(template, payload)
-            resolve(template)
-          } else {
-            resolve(payload)
-          }
-        },
-        reject
-      })
-
-    })
-  }
-
-  _prepareCollectRequest(msgTemplateOrType) {
-    if (typeof msgTemplateOrType === 'string') {
-      this._validateCollectType(msgTemplateOrType)
-      return {
-        collectType: msgTemplateOrType,
-        template: null,
-        assignResult: false
-      }
-    }
-
-    if (!msgTemplateOrType || typeof msgTemplateOrType !== 'object') {
-      throw new Error('collector waitFor requires a message type string or a template object')
-    }
-
-    const collectType = this._getCollectType(msgTemplateOrType)
-    if (collectType === 'unknown') {
-      throw new Error('unable to infer message type from template; pass the type string instead')
-    }
-
-    return {
-      collectType,
-      template: msgTemplateOrType,
-      assignResult: true
-    }
-  }
-
-  _validateCollectType(type) {
-    if (type !== 'offer' && type !== 'transit' && type !== 'answer' && type !== 'direct') {
-      throw new Error(`unknown collect message type ${type}`)
-    }
-  }
-
-  _getCollectType(msgTemplate) {
-    if (!msgTemplate || typeof msgTemplate !== 'object') {
-      return 'unknown'
-    }
-
-    if (msgTemplate[COLLECT_TYPE_FIELD]) {
-      return msgTemplate[COLLECT_TYPE_FIELD]
-    }
-
-    if (msgTemplate.message !== undefined || msgTemplate.file !== undefined || msgTemplate.directory !== undefined) {
-      return 'offer'
-    }
-    if (msgTemplate.file_ack !== undefined || msgTemplate.message_ack !== undefined) {
-      return 'answer'
-    }
-    if (msgTemplate['hints-v1'] !== undefined || msgTemplate['abilities-v1'] !== undefined) {
-      return 'transit'
-    }
-    return 'unknown'
+    for (const waiter of this.waiters.values()) waiter.reject(error)
+    this.waiters.clear()
+    this.pending.clear()
   }
 }
 
