@@ -4,8 +4,26 @@ import { saveChunks } from './save.js'
 
 const controller = new AbortController()
 const { signal } = controller
-let decide
-let downloaded
+
+// The UI replies to one request at a time. Cancellation also releases a
+// pending reply, including a file offer that still needs to be declined.
+function request(message, reply) {
+  signal.throwIfAborted()
+  return new Promise(resolve => {
+    function finish(data) {
+      self.removeEventListener('message', onMessage)
+      signal.removeEventListener('abort', onAbort)
+      resolve(data)
+    }
+    function onMessage({ data }) {
+      if (data.type === reply) finish(data)
+    }
+    const onAbort = () => finish(null)
+    self.addEventListener('message', onMessage)
+    signal.addEventListener('abort', onAbort)
+    postMessage(message)
+  })
+}
 
 function createDirectChannel(initiator, send, receive) {
   const { port1, port2 } = new MessageChannel()
@@ -37,10 +55,8 @@ async function transfer({ action, servers, language, direct, payload }) {
   const offer = await receive(client, payload, options)
   if (offer.Type === TransferType.TransferText) return offer.textData
   if (signal.aborted) return offer.reject()
-  postMessage({ type: 'offer', name: offer.Name, size: offer.TransferBytes })
-  const decision = await new Promise(resolve => { decide = resolve })
-  decide = null
-  if (decision.type === 'cancel') return offer.reject()
+  const decision = await request({ type: 'offer', name: offer.Name, size: offer.TransferBytes }, 'save')
+  if (!decision) return offer.reject()
 
   async function* tracked(chunks) {
     let done = 0
@@ -53,25 +69,19 @@ async function transfer({ action, servers, language, direct, payload }) {
   await offer.save(async chunks => {
     const blob = await saveChunks(decision.target, tracked(chunks))
     if (blob) {
-      postMessage({ type: 'download', blob })
-      await new Promise(resolve => { downloaded = resolve })
+      await request({ type: 'download', blob }, 'downloaded')
       signal.throwIfAborted()
     }
   })
 }
 
 // A fresh worker handles exactly one transfer. Never serialize protocol objects.
-self.onmessage = ({ data }) => {
-  self.onmessage = ({ data }) => {
-    if (data.type === 'cancel') {
-      controller.abort(new Error('cancelled'))
-      decide?.(data)
-      downloaded?.()
-    } else if (data.type === 'save') decide?.(data)
-    else if (data.type === 'downloaded') downloaded?.()
-  }
+self.addEventListener('message', ({ data }) => {
+  if (data.type === 'cancel') controller.abort(new Error('cancelled'))
+})
+self.addEventListener('message', ({ data }) => {
   transfer(data).then(
     text => postMessage({ type: 'done', text }),
     error => postMessage({ type: 'error', message: error.message, name: error.name })
   )
-}
+}, { once: true })
