@@ -83,6 +83,23 @@ script or extension with page access can read or change those. Worker isolation
 reduces key exposure but cannot protect a compromised endpoint or guarantee
 memory erasure.
 
+### What should I send?
+
+Use trusted devices and browsers at both ends. Treat the code, link and QR
+code as the same secret. Anyone who gets it first could receive the transfer.
+The web app checks knowledge of the code. It does not identify the recipient
+or expose the library’s optional `verifierOk` comparison.
+
+| Use case | Recommendation |
+| --- | --- |
+| Personal photos and everyday documents | Suitable for routine sharing if you trust both devices and keep the code private. |
+| Transfers between your own devices | Suitable for everyday files. Scan the QR code directly from your other device when possible. |
+| Confidential work documents | Follow your workplace’s policy. If approved, confirm the recipient independently before sharing the code, for example by calling a known number. |
+| Password manager backups | Transfer only an independently encrypted backup. Keep its password separate. Never send a plaintext export. |
+| Cryptocurrency wallet recovery phrases | Never enter or upload them here. Follow your wallet’s offline backup instructions. |
+| Private signing keys | Keep them out of the web app. Use your key management system’s backup or migration process. |
+| High-risk whistleblowing | Wormhole Send does not provide anonymity. Follow the newsroom’s confidential submission instructions, for example through [SecureDrop](https://securedrop.org/directory/). |
+
 ## Current status
 
 - Mailbox allocation/claim/open/add/release/close works with v1 servers.
