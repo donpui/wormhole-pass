@@ -51,8 +51,17 @@ test('Magic Wormhole PAKE, version, and text offer agree in memory', async () =>
   await Promise.all([protocolA.writeVersion(), protocolB.writeVersion()])
   await Promise.all([protocolA.readVersion(), protocolB.readVersion()])
 
-  const collector = await protocolB.collect('offer')
+  const collector = protocolB.collect()
   await protocolA.writeAppData({ offer: { message: 'hello from JavaScript' } })
   assert.deepEqual(await collector.waitFor('offer'), { message: 'hello from JavaScript' })
+  await protocolA.writeAppData({ direct: { sdp: 'description' } })
+  await protocolA.writeAppData({ answer: { file_ack: 'ok' } })
+  assert.deepEqual(await collector.waitFor('answer'), { file_ack: 'ok' })
+  assert.deepEqual(await collector.waitFor('direct'), { sdp: 'description' })
+
+  const waiting = collector.waitFor('offer')
+  await assert.rejects(collector.waitFor('offer'), /already a pending/)
+  await assert.rejects(collector.waitFor('invalid'), /unknown collect/)
   collector.close()
+  await assert.rejects(waiting, /collector closed/)
 })

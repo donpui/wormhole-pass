@@ -75,7 +75,7 @@ async function sendWith(client, options, transfer) {
 export async function sendText(client, msg, options = {}) {
   return sendWith(client, options, async protocol => {
     await protocol.writeAppData({ offer: { message: msg } })
-    const collector = await protocol.collect('answer')
+    const collector = protocol.collect()
     const answer = await collector.waitFor('answer')
     collector.close()
 
@@ -98,7 +98,7 @@ export async function sendFile(client, file, options = {}) {
   const transit = makeTransitMessage(client._relayAddr())
 
   return sendWith(client, options, async (protocol, appID) => {
-    const collector = await protocol.collect('answer', 'transit', 'direct')
+    const collector = protocol.collect()
     await protocol.writeAppData({ transit })
     await protocol.writeAppData({ offer: { file: { filename, filesize: file.size } } })
     const answer = await collector.waitFor('answer')
