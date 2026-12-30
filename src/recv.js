@@ -17,6 +17,9 @@ export const TransferType = {
 }
 
 export class IncomingMessage {
+  #cachedText
+  #textBytes
+
   constructor() {
     this.Name = ''
     this.Type = TransferType.TransferText
@@ -46,8 +49,11 @@ export class IncomingMessage {
 
   readText(p) {
     if (!this.textData) return 0
-    this.textBytes ??= utf8ToBytes(this.textData)
-    const chunk = this.textBytes.subarray(this.textOffset, this.textOffset + p.length)
+    if (this.#cachedText !== this.textData) {
+      this.#textBytes = utf8ToBytes(this.textData)
+      this.#cachedText = this.textData
+    }
+    const chunk = this.#textBytes.subarray(this.textOffset, this.textOffset + p.length)
     p.set(chunk)
     this.textOffset += chunk.length
     return chunk.length
