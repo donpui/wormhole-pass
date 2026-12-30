@@ -105,7 +105,7 @@ export async function receive(client, code, options = {}) {
     const mailbox = await rc.attachMailbox(nameplate)
     await rc.openMailbox(mailbox)
 
-    clientProto = new ClientProtocol(rc, sideID, appID, client.createPeerConnection)
+    clientProto = new ClientProtocol(rc, sideID, appID, client.createDirectChannel)
 
     await clientProto.handshake(code, client, 'receiver', options.signal)
 

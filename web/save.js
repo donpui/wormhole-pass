@@ -43,7 +43,7 @@ export async function chooseTarget(name) {
   }
 }
 
-export async function saveChunks(target, name, chunks) {
+export async function saveChunks(target, chunks) {
   if (target) {
     const writable = await target.createWritable()
     try {
@@ -58,8 +58,12 @@ export async function saveChunks(target, name, chunks) {
 
   const parts = []
   await inBatches(chunks, blob => { parts.push(blob) })
+  return new Blob(parts, { type: 'application/octet-stream' })
+}
+
+export function download(name, blob) {
   const link = document.createElement('a')
-  link.href = URL.createObjectURL(new Blob(parts, { type: 'application/octet-stream' }))
+  link.href = URL.createObjectURL(blob)
   link.download = name
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000)

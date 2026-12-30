@@ -1,11 +1,13 @@
-import { ENGLISH_WORDS, LITHUANIAN_WORDS, Client, TransferType, receive, sendFile, sendText } from '../src/index.js'
+import { ENGLISH_WORDS } from '../src/wordlist.js'
+import { LITHUANIAN_WORDS } from '../src/wordlist-lt.js'
+import { runTransfer } from './transfer.js'
 import { keepAwake } from './awake.js'
 import { setupCompletion } from './complete.js'
 import { MAX_LENGTH, qrCode } from './qr.js'
-import { chooseTarget, safeName, saveChunks, shortName } from './save.js'
+import { chooseTarget, safeName, shortName } from './save.js'
 import { speedometer } from './speed.js'
 import { language, setupLanguage, t } from './language.js'
-import { createPeerConnection, currentServers, directEnabled, forgetServersFromLink, refreshServers, serversForLink, setupServers, useServersFromLink } from './servers.js'
+import { currentServers, directEnabled, forgetServersFromLink, refreshServers, serversForLink, setupServers, useServersFromLink } from './servers.js'
 
 const $ = id => document.getElementById(id)
 const CODE = /^\d+(-[\p{L}\p{N}]+)+$/u
@@ -29,12 +31,6 @@ if (window.top !== window.self) {
 let waitingLink = null // a link to start once this tab is visible
 let cancel = null // AbortController of the running transfer
 let incoming = null // file offer waiting for a decision
-let route = null // how the file being received arrives
-
-function makeClient() {
-  const { mailbox, relay, tcp } = currentServers()
-  return new Client({ rendezvousURL: mailbox, transitRelayURL: relay, transitRelayAddress: tcp, words: WORDS[language()], createPeerConnection: directEnabled() ? createPeerConnection : null })
-}
 
 function formatSize(bytes) {
   const units = [language() === 'lt' ? 'B' : 'bytes', 'KB', 'MB', 'GB', 'TB']
@@ -186,7 +182,6 @@ function fail(view, message) {
 function goHome() {
   keepAwake(false)
   cancel?.abort(new Error('cancelled'))
-  incoming?.reject().catch(() => {})
   cancel = null
   incoming = null
   hideShare()
@@ -198,40 +193,42 @@ function goHome() {
 
 // ---- Send
 
-async function send(name, size, total, start) {
+async function send(name, size, total, action, payload) {
   forgetServersFromLink() // they are for receiving that link, not for our own files
   name = shortName(name)
   const signal = begin('send')
   setStatus('send', t('Getting a code'))
   const progress = progressReporter('send', total, 'Sending {name}', name)
 
-  const { result } = await start(makeClient(), {
-    signal,
-    onCode(code) {
-      if (signal.aborted) return
-      $('code').textContent = code
-      $('open-qr').hidden = shareLink().length > MAX_LENGTH // very long server addresses
-      $('share').hidden = false
-      setStatus('send', t('Waiting for the other person'), [name, size].filter(Boolean).join(', '))
-    },
-    onRoute: progress.setRoute,
-    progressFunc(sent) {
-      if (signal.aborted) return
-      hideShare()
-      progress.update(Number(sent))
-    }
-  })
-
-  progress.stop()
-  if (signal.aborted) return
-  hideShare()
-  if (result.OK) end('send', 'done', t('Sent'), name, size)
-  else fail('send', explain(result.Error))
-  return result.OK
+  try {
+    await runTransfer(action, payload, signal, {
+      code(code) {
+        $('code').textContent = code
+        $('open-qr').hidden = shareLink().length > MAX_LENGTH
+        $('share').hidden = false
+        setStatus('send', t('Waiting for the other person'), [name, size].filter(Boolean).join(', '))
+      },
+      route: progress.setRoute,
+      progress(sent) {
+        hideShare()
+        progress.update(sent)
+      }
+    })
+    if (signal.aborted) return
+    hideShare()
+    end('send', 'done', t('Sent'), name, size)
+    return true
+  } catch (error) {
+    if (signal.aborted) return
+    hideShare()
+    fail('send', explain(error))
+  } finally {
+    progress.stop()
+  }
 }
 
 function sendChosenFile(file) {
-  return send(file.name, formatSize(file.size), file.size, (client, options) => sendFile(client, file, options))
+  return send(file.name, formatSize(file.size), file.size, 'file', file)
 }
 
 // Choosing a file can take longer than iPhones allow between a tap and asking to
@@ -248,7 +245,7 @@ $('file').addEventListener('change', event => {
 $('text-form').addEventListener('submit', async event => {
   event.preventDefault()
   const text = $('text').value
-  const sent = await send(t('your message'), '', 0, (client, options) => sendText(client, text, options))
+  const sent = await send(t('your message'), '', 0, 'text', text)
   if (sent) $('text').value = '' // kept after a failure, so it can be sent again
 })
 
@@ -299,24 +296,44 @@ $('receive-form').addEventListener('submit', async event => {
 
   const signal = begin('receive')
   setStatus('receive', t('Connecting to the other person'))
+  let name, size, progress
   try {
-    const offer = await receive(makeClient(), code, { signal, onRoute: value => { route = value } })
+    const text = await runTransfer('receive', code, signal, {
+      offer(filename, bytes, accept) {
+        name = safeName(filename)
+        size = bytes
+        incoming = {
+          name,
+          save(target) {
+            progress = progressReporter('receive', size, 'Receiving {name}', shortName(name))
+            accept(target)
+          }
+        }
+        setState('receive', 'offer')
+        setStatus('receive', t('Someone wants to send you'), shortName(name), formatSize(size))
+        $('save').hidden = false
+        $('receive-back').textContent = t('Decline')
+      },
+      name: () => name,
+      route: value => progress.setRoute(value),
+      progress: done => progress.update(done)
+    })
     if (signal.aborted) return
-    if (offer.Type === TransferType.TransferText) {
-      $('message').textContent = offer.textData
+    if (text !== undefined) {
+      $('message').textContent = text
       $('message').hidden = false
       $('copy-message').hidden = false
       end('receive', 'message', t('You got a message'))
-      return
+    } else {
+      end('receive', 'done', t('Received'), shortName(name), formatSize(size))
     }
-    offer.Name = safeName(offer.Name)
-    incoming = offer
-    setState('receive', 'offer')
-    setStatus('receive', t('Someone wants to send you'), shortName(offer.Name), formatSize(offer.TransferBytes))
-    $('save').hidden = false
-    $('receive-back').textContent = t('Decline')
   } catch (error) {
-    if (!signal.aborted) fail('receive', explain(error))
+    if (!signal.aborted) {
+      $('save').hidden = true
+      fail('receive', explain(error))
+    }
+  } finally {
+    progress?.stop()
   }
 })
 
@@ -330,38 +347,18 @@ $('save').addEventListener('click', async () => {
   const { signal } = cancel
   let target
   try {
-    target = await chooseTarget(offer.Name)
+    target = await chooseTarget(offer.name)
   } catch {
     return // the user closed the save dialog; the offer still stands
   }
-  if (signal.aborted) return
+  if (signal.aborted || incoming !== offer) return
 
   incoming = null
   $('save').hidden = true
   $('receive-back').textContent = t('Cancel')
   setState('receive', 'waiting')
   setStatus('receive', t('Connecting to the other person'))
-  const progress = progressReporter('receive', offer.TransferBytes, 'Receiving {name}', shortName(offer.Name))
-
-  async function* tracked(chunks) {
-    let received = 0
-    for await (const chunk of chunks) {
-      received += chunk.length
-      progress.setRoute(route)
-      progress.update(received)
-      yield chunk
-    }
-  }
-
-  try {
-    await offer.save(chunks => saveChunks(target, offer.Name, tracked(chunks)))
-    progress.stop()
-    end('receive', 'done', t('Received'), shortName(offer.Name), formatSize(offer.TransferBytes))
-  } catch (error) {
-    progress.stop()
-    if (signal.aborted) return
-    fail('receive', explain(error))
-  }
+  offer.save(target)
 })
 
 // ---- Buttons shared by both sides
