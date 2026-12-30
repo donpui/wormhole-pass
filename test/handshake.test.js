@@ -165,11 +165,9 @@ test('the handshake bounds pending phases and discards abandoned state', async (
   }
   await pending
   assert.equal(p.spake, null)
-  if (state.password) {
-    assert.ok(state.password.every(byte => byte === 0))
-    assert.equal(state.x, undefined)
-    assert.equal(state.w, undefined)
-  }
+  // An abandoned exchange must be unusable even through a retained reference.
+  assert.throws(() => state.finish(new Uint8Array()), /finish\(\) may only be called once/)
+  assert.doesNotThrow(() => p.discardPake())
 })
 
 test('reordered phases are buffered and delivered once in numeric order', async () => {

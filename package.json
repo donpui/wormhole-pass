@@ -22,7 +22,7 @@
   "dependencies": {
     "@noble/hashes": "^2.5.1",
     "tweetnacl": "^1.0.3",
-    "web-spake2-js": "github:donpui/web-spake2-js#61a8faf992b978cfe24dbe94c952c78fa9ddb8ee"
+    "web-spake2-js": "github:donpui/web-spake2-js#2955438df77ca0a623563f1d75d7eafa3e8ac43b"
   },
   "devDependencies": {
     "vite": "^8.4.5"

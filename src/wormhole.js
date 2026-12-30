@@ -219,13 +219,7 @@ export class ClientProtocol {
   discardPake() {
     const state = this.spake
     this.spake = null
-    if (!state) return
-    if (state.destroy) return state.destroy()
-    // Compatibility with pinned web-spake2-js 61a8faf. Its password bytes
-    // are owned by the instance because we always pass a string.
-    state.password.fill(0)
-    state.w = state.x = state.outboundMessage = undefined
-    state.finished = true
+    state?.destroy()
   }
 
   // Magic Wormhole deploys the legacy symmetric python-spake2 profile. It is
